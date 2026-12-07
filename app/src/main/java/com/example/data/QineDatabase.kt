@@ -62,7 +62,22 @@ interface DictionaryDao {
     suspend fun findSuggestions(
         languageCode: String,
         prefix: String,
-        limit: Int = 8
+        limit: Int = 14
+    ): List<DictionaryWordEntity>
+
+    @Query(
+        """
+        SELECT * FROM dictionary_words
+        WHERE languageCode = :languageCode
+          AND (searchKey LIKE '%' || :fragment || '%' OR word LIKE '%' || :fragment || '%')
+        ORDER BY isUserAdded DESC, frequency DESC, LENGTH(word) ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun findBroadSuggestions(
+        languageCode: String,
+        fragment: String,
+        limit: Int = 12
     ): List<DictionaryWordEntity>
 
     @Query(
@@ -113,6 +128,9 @@ data class LanguageWordCount(
 interface ClipboardDao {
     @Query("SELECT * FROM clipboard_entries ORDER BY isPinned DESC, createdAt DESC LIMIT 40")
     fun observeAll(): Flow<List<ClipboardEntryEntity>>
+
+    @Query("SELECT * FROM clipboard_entries ORDER BY createdAt DESC LIMIT 1")
+    suspend fun getLatest(): ClipboardEntryEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entry: ClipboardEntryEntity)

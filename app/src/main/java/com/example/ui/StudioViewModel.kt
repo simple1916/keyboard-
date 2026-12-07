@@ -120,10 +120,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { settingsRepository.recordRecentEmoji(emoji) }
     }
 
+    private val undoStack = ArrayDeque<PlaygroundTextState>()
+    private val redoStack = ArrayDeque<PlaygroundTextState>()
+
+    private fun pushUndoSnapshot(snapshot: PlaygroundTextState) {
+        if (undoStack.lastOrNull()?.fullText != snapshot.fullText) {
+            undoStack.addLast(snapshot)
+            if (undoStack.size > 40) undoStack.removeFirst()
+            redoStack.clear()
+        }
+    }
+
     private val playgroundInputTarget = object : KeyboardInputTarget {
         override fun setComposingText(text: String) {
             _playground.update { state ->
                 if (state.isAllSelected) {
+                    pushUndoSnapshot(state)
                     PlaygroundTextState(committedBefore = "", composing = text, committedAfter = "")
                 } else {
                     state.copy(composing = text, isAllSelected = false)
@@ -133,6 +145,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun commitText(text: String) {
             _playground.update { state ->
+                pushUndoSnapshot(state)
                 if (state.isAllSelected) {
                     PlaygroundTextState(committedBefore = text)
                 } else {
@@ -147,6 +160,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun finishComposingText() {
             _playground.update {
+                if (it.composing.isNotEmpty()) pushUndoSnapshot(it)
                 it.copy(
                     committedBefore = it.committedBefore + it.composing,
                     composing = "",
@@ -158,10 +172,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         override fun deleteSurroundingText(beforeLength: Int) {
             _playground.update { state ->
                 if (state.isAllSelected) {
+                    pushUndoSnapshot(state)
                     PlaygroundTextState()
                 } else if (state.composing.isNotEmpty()) {
                     state.copy(composing = state.composing.dropLast(beforeLength.coerceAtLeast(1)))
                 } else if (state.committedBefore.isNotEmpty()) {
+                    pushUndoSnapshot(state)
                     state.copy(committedBefore = state.committedBefore.dropLast(beforeLength.coerceAtLeast(1)))
                 } else {
                     state
@@ -171,6 +187,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun sendEnterOrAction() {
             _playground.update {
+                pushUndoSnapshot(it)
                 it.copy(
                     committedBefore = it.committedBefore + it.composing + "\n",
                     composing = "",
@@ -207,8 +224,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun cutSelectionOrAll(): String? {
-            val full = _playground.value.fullText.trim()
+            val current = _playground.value
+            val full = current.fullText.trim()
             if (full.isEmpty()) return null
+            pushUndoSnapshot(current)
             _playground.value = PlaygroundTextState()
             return full
         }
@@ -236,6 +255,89 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         override fun setPrimaryClipText(text: String) {
             if (text.isBlank()) return
             clipboardManager?.setPrimaryClip(ClipData.newPlainText("Taklish keyboard", text))
+        }
+
+        override fun sendCtrlShortcut(letter: Char): Boolean {
+            val upper = letter.uppercaseChar()
+            if (upper !in 'A'..'Z') return false
+            when (upper) {
+                'A' -> selectAll()
+                'B' -> {
+                    val next = if (settings.value.activeFontStyle == UnicodeFontStyle.SANS_BOLD) {
+                        UnicodeFontStyle.NORMAL
+                    } else {
+                        UnicodeFontStyle.SANS_BOLD
+                    }
+                    viewModelScope.launch { settingsRepository.updateFontStyle(next) }
+                }
+                'C' -> {
+                    val copied = copySelectionOrAll()
+                    if (!copied.isNullOrEmpty()) {
+                        copyTextToClipboard(copied)
+                    }
+                }
+                'D' -> {
+                    val current = _playground.value
+                    val full = current.fullText
+                    if (full.isNotEmpty()) {
+                        pushUndoSnapshot(current)
+                        _playground.value = PlaygroundTextState(committedBefore = "$full\n$full")
+                    }
+                }
+                'I' -> {
+                    val next = if (settings.value.activeFontStyle == UnicodeFontStyle.SANS_ITALIC) {
+                        UnicodeFontStyle.NORMAL
+                    } else {
+                        UnicodeFontStyle.SANS_ITALIC
+                    }
+                    viewModelScope.launch { settingsRepository.updateFontStyle(next) }
+                }
+                'K' -> {
+                    val current = _playground.value
+                    if (current.fullText.isNotEmpty()) {
+                        pushUndoSnapshot(current)
+                        _playground.value = PlaygroundTextState()
+                    }
+                }
+                'S' -> {
+                    val full = _playground.value.fullText.trim()
+                    if (full.isNotEmpty()) {
+                        copyTextToClipboard(full)
+                    }
+                }
+                'U' -> {
+                    val next = if (settings.value.activeDecoration == TextDecorationStyle.UNDERLINE) {
+                        TextDecorationStyle.NONE
+                    } else {
+                        TextDecorationStyle.UNDERLINE
+                    }
+                    viewModelScope.launch { settingsRepository.updateDecoration(next) }
+                }
+                'V' -> {
+                    val clip = getPrimaryClipText() ?: clipboardEntries.value.firstOrNull()?.content
+                    if (!clip.isNullOrBlank()) {
+                        commitText(clip)
+                    }
+                }
+                'X' -> {
+                    val cut = cutSelectionOrAll()
+                    if (!cut.isNullOrEmpty()) {
+                        copyTextToClipboard(cut)
+                    }
+                }
+                'Z' -> {
+                    val prev = undoStack.removeLastOrNull() ?: return false
+                    redoStack.addLast(_playground.value)
+                    _playground.value = prev
+                }
+                'Y' -> {
+                    val next = redoStack.removeLastOrNull() ?: return false
+                    undoStack.addLast(_playground.value)
+                    _playground.value = next
+                }
+                else -> Unit
+            }
+            return true
         }
     }
 
@@ -296,7 +398,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearPlayground() {
         _playground.value = PlaygroundTextState()
-        keyboardController.resetComposingState(settings.value.autoCapitalize)
+        keyboardController.resetComposingState(settings.value.autoCapitalize, settings.value.activeLanguage)
     }
 
     fun copyTextToClipboard(text: String) {

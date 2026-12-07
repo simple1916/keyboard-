@@ -1,18 +1,20 @@
 package com.example.ime
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,8 +24,6 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,6 +43,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.TranslateLang
 
+private enum class InlineLangPickerMode {
+    NONE,
+    SOURCE,
+    TARGET
+}
+
 @Composable
 fun GoogleTranslateBar(
     runtimeState: KeyboardRuntimeState,
@@ -61,8 +67,7 @@ fun GoogleTranslateBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showSourceMenu by remember { mutableStateOf(false) }
-    var showTargetMenu by remember { mutableStateOf(false) }
+    var pickerMode by remember { mutableStateOf(InlineLangPickerMode.NONE) }
 
     Surface(
         color = specialKeyBg.copy(alpha = 0.94f),
@@ -78,7 +83,7 @@ fun GoogleTranslateBar(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Row 1: Google Translate branding + [Source] <-> [Target] + [Close]
+            // Row 1: Google Translate branding + [Source] <-> [Target] + [Paste] + [Close]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -96,41 +101,29 @@ fun GoogleTranslateBar(
                         modifier = Modifier.size(16.dp)
                     )
 
-                    // Source language dropdown
-                    Box {
-                        Surface(
-                            color = keyBg,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .clickable { showSourceMenu = true }
-                                .testTag("translate_source_lang")
-                        ) {
-                            Text(
-                                text = runtimeState.translateSourceLang.shortLabel,
-                                color = keyText,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = fontFamily,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showSourceMenu,
-                            onDismissRequest = { showSourceMenu = false }
-                        ) {
-                            TranslateLang.entries.forEach { lang ->
-                                DropdownMenuItem(
-                                    text = { Text(lang.amharicLabel, fontFamily = fontFamily) },
-                                    onClick = {
-                                        showSourceMenu = false
-                                        onChangeLanguages(lang, runtimeState.translateTargetLang)
-                                    }
-                                )
+                    Surface(
+                        color = if (pickerMode == InlineLangPickerMode.SOURCE) accent else keyBg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .clickable {
+                                pickerMode = if (pickerMode == InlineLangPickerMode.SOURCE) {
+                                    InlineLangPickerMode.NONE
+                                } else {
+                                    InlineLangPickerMode.SOURCE
+                                }
                             }
-                        }
+                            .testTag("translate_source_lang")
+                    ) {
+                        Text(
+                            text = runtimeState.translateSourceLang.shortLabel,
+                            color = if (pickerMode == InlineLangPickerMode.SOURCE) Color.White else keyText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = fontFamily,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
                     }
 
-                    // Swap button
                     Surface(
                         color = accent.copy(alpha = 0.14f),
                         shape = CircleShape,
@@ -149,44 +142,30 @@ fun GoogleTranslateBar(
                         }
                     }
 
-                    // Target language dropdown
-                    Box {
-                        Surface(
-                            color = keyBg,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .clickable { showTargetMenu = true }
-                                .testTag("translate_target_lang")
-                        ) {
-                            Text(
-                                text = runtimeState.translateTargetLang.shortLabel,
-                                color = accent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = fontFamily,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showTargetMenu,
-                            onDismissRequest = { showTargetMenu = false }
-                        ) {
-                            TranslateLang.entries
-                                .filter { it != TranslateLang.AUTO }
-                                .forEach { lang ->
-                                    DropdownMenuItem(
-                                        text = { Text(lang.amharicLabel, fontFamily = fontFamily) },
-                                        onClick = {
-                                            showTargetMenu = false
-                                            onChangeLanguages(runtimeState.translateSourceLang, lang)
-                                        }
-                                    )
+                    Surface(
+                        color = if (pickerMode == InlineLangPickerMode.TARGET) accent else keyBg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .clickable {
+                                pickerMode = if (pickerMode == InlineLangPickerMode.TARGET) {
+                                    InlineLangPickerMode.NONE
+                                } else {
+                                    InlineLangPickerMode.TARGET
                                 }
-                        }
+                            }
+                            .testTag("translate_target_lang")
+                    ) {
+                        Text(
+                            text = runtimeState.translateTargetLang.shortLabel,
+                            color = if (pickerMode == InlineLangPickerMode.TARGET) Color.White else accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = fontFamily,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
                     }
                 }
 
-                // Paste into translate + Close
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -238,6 +217,50 @@ fun GoogleTranslateBar(
                 }
             }
 
+            // Inline language picker strip (safe inside InputMethodService — no PopupWindow!)
+            AnimatedVisibility(visible = pickerMode != InlineLangPickerMode.NONE) {
+                val options = if (pickerMode == InlineLangPickerMode.SOURCE) {
+                    TranslateLang.entries
+                } else {
+                    TranslateLang.entries.filter { it != TranslateLang.AUTO }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    options.forEach { lang ->
+                        val isSelected = if (pickerMode == InlineLangPickerMode.SOURCE) {
+                            lang == runtimeState.translateSourceLang
+                        } else {
+                            lang == runtimeState.translateTargetLang
+                        }
+                        Surface(
+                            color = if (isSelected) accent else keyBg,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.clickable {
+                                if (pickerMode == InlineLangPickerMode.SOURCE) {
+                                    onChangeLanguages(lang, runtimeState.translateTargetLang)
+                                } else {
+                                    onChangeLanguages(runtimeState.translateSourceLang, lang)
+                                }
+                                pickerMode = InlineLangPickerMode.NONE
+                            }
+                        ) {
+                            Text(
+                                text = lang.amharicLabel,
+                                color = if (isSelected) Color.White else keyText,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                fontFamily = fontFamily,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Row 2: Live Source Input Box
             Row(
                 modifier = Modifier
@@ -250,7 +273,7 @@ fun GoogleTranslateBar(
                 val inputText = runtimeState.fullTranslateInput
                 Text(
                     text = if (inputText.isEmpty()) {
-                        "Google Translate፦ የሚተረጎም ጽሑፍ በኪቦርዱ ይጻፉ..."
+                        "Google Translate፦ የሚተረጎም ጽሑፍ ይጻፉ ወይም «ለጥፍ»ን ይጫኑ..."
                     } else {
                         inputText
                     },
@@ -274,11 +297,11 @@ fun GoogleTranslateBar(
                 }
             }
 
-            // Row 3: Live Translated Result + [ተርጉም] / [አስገባ ✓]
+            // Row 3: Live Translated Result + [ተርጉም] + [አስገባ ✓]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(modifier = Modifier.weight(1f)) {
                     when {
@@ -293,7 +316,7 @@ fun GoogleTranslateBar(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "Google Translate በመተርጎም ላይ...",
+                                    text = "በመተርጎም ላይ...",
                                     color = subtleText,
                                     fontSize = 12.sp,
                                     fontFamily = fontFamily
@@ -336,6 +359,23 @@ fun GoogleTranslateBar(
 
                 if (runtimeState.fullTranslateInput.isNotBlank()) {
                     Surface(
+                        color = keyBg,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .clickable(onClick = onTranslateNow)
+                            .testTag("translate_run_btn")
+                    ) {
+                        Text(
+                            text = "ተርጉም",
+                            color = accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = fontFamily,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Surface(
                         color = accent,
                         shape = CircleShape,
                         modifier = Modifier
@@ -344,7 +384,7 @@ fun GoogleTranslateBar(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Check,
@@ -356,7 +396,7 @@ fun GoogleTranslateBar(
                             Text(
                                 text = "አስገባ",
                                 color = Color.White,
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = fontFamily
                             )

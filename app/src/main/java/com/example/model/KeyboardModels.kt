@@ -259,7 +259,7 @@ data class KeyboardSettings(
     val keyboardHeightPercent: Int = 100, // 85..125
     val showNumberRow: Boolean = false,
     val showKeyBorders: Boolean = false,
-    val hapticFeedback: Boolean = true,
+    val hapticFeedback: Boolean = false,
     val soundFeedback: Boolean = false,
     val autoCapitalize: Boolean = true,
     val doubleSpacePeriod: Boolean = true,

@@ -36,37 +36,95 @@ object GoogleTranslateClient {
         sourceLang: TranslateLang = TranslateLang.AUTO,
         targetLang: TranslateLang = TranslateLang.AMHARIC
     ): Result<String> = withContext(Dispatchers.IO) {
-        val clean = text.trim()
+        val clean = UnicodeStyleEngine.normalizeToPlain(text).trim()
         if (clean.isEmpty()) {
             return@withContext Result.success("")
         }
-        runCatching {
-            val encoded = URLEncoder.encode(clean, "UTF-8")
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+
+        // 1. Primary endpoint: Google Translate gtx
+        val primaryResult = runCatching {
             val url = "https://translate.googleapis.com/translate_a/single" +
                 "?client=gtx&sl=${sourceLang.code}&tl=${targetLang.code}&dt=t&q=$encoded"
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Mozilla/5.0")
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                )
+                .header("Accept", "application/json,text/plain,*/*")
                 .get()
                 .build()
 
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("HTTP ${response.code}")
-                }
+                if (!response.isSuccessful) error("HTTP ${response.code}")
                 val body = response.body?.string().orEmpty()
-                parseTranslateResponse(body)
+                parseTranslateResponse(body).ifBlank { error("Empty response") }
             }
         }
+        if (primaryResult.isSuccess) return@withContext primaryResult
+
+        // 2. Secondary Google Translate endpoint (clients5 dict-chrome-ex)
+        val secondaryResult = runCatching {
+            val url = "https://clients5.google.com/translate_a/t" +
+                "?client=dict-chrome-ex&sl=${sourceLang.code}&tl=${targetLang.code}&q=$encoded"
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0")
+                .header("Accept", "application/json,text/plain,*/*")
+                .get()
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("HTTP ${response.code}")
+                val body = response.body?.string().orEmpty()
+                parseTranslateResponse(body).ifBlank { error("Empty response") }
+            }
+        }
+        if (secondaryResult.isSuccess) return@withContext secondaryResult
+
+        // 3. Fallback endpoint: MyMemory (when source language is known or guessed)
+        val effectiveSource = if (sourceLang == TranslateLang.AUTO) {
+            if (clean.any { it.code in 0x1200..0x137F }) "am" else "en"
+        } else {
+            sourceLang.code
+        }
+        if (effectiveSource != targetLang.code) {
+            val myMemoryResult = runCatching {
+                val url = "https://api.mymemory.translated.net/get?q=$encoded&langpair=$effectiveSource|${targetLang.code}"
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) error("HTTP ${response.code}")
+                    val body = response.body?.string().orEmpty()
+                    parseMyMemoryResponse(body).ifBlank { error("Empty MyMemory response") }
+                }
+            }
+            if (myMemoryResult.isSuccess) return@withContext myMemoryResult
+        }
+
+        primaryResult
     }
 
     /**
-     * Parses Google Translate `[[["piece","orig",...],...],...]` JSON array
-     * purely in Kotlin so it requires zero Android stub dependencies.
+     * Parses Google Translate JSON arrays:
+     * - `dt=t`: `[[["piece","orig",...],...],...]`
+     * - `clients5`: `[["translated","en"]]` or `["translated"]`
      */
     internal fun parseTranslateResponse(jsonText: String): String {
         val root = JsonMiniParser(jsonText).parseValue() as? List<*> ?: return ""
-        val sentences = root.firstOrNull() as? List<*> ?: return ""
+        val first = root.firstOrNull() ?: return ""
+        if (first is String) {
+            return first.trim()
+        }
+        val sentences = first as? List<*> ?: return ""
+        val firstInner = sentences.firstOrNull()
+        if (firstInner is String) {
+            return firstInner.trim()
+        }
         val sb = StringBuilder()
         for (item in sentences) {
             val segment = item as? List<*> ?: continue
@@ -74,6 +132,12 @@ object GoogleTranslateClient {
             sb.append(translatedPiece)
         }
         return sb.toString().trim()
+    }
+
+    internal fun parseMyMemoryResponse(jsonText: String): String {
+        val root = JsonMiniParser(jsonText).parseValue() as? Map<*, *> ?: return ""
+        val responseData = root["responseData"] as? Map<*, *> ?: return ""
+        return (responseData["translatedText"] as? String)?.trim().orEmpty()
     }
 
     private class JsonMiniParser(private val src: String) {
@@ -84,7 +148,7 @@ object GoogleTranslateClient {
             if (pos >= src.length) return null
             return when (src[pos]) {
                 '[' -> parseArray()
-                '{' -> skipObject()
+                '{' -> parseObject()
                 '"' -> parseString()
                 't' -> { pos += 4; true }
                 'f' -> { pos += 5; false }
@@ -111,18 +175,28 @@ object GoogleTranslateClient {
             return list
         }
 
-        private fun skipObject(): Any? {
+        private fun parseObject(): Map<String, Any?> {
             pos++ // '{'
-            var depth = 1
-            while (pos < src.length && depth > 0) {
-                when (src[pos]) {
-                    '"' -> parseString()
-                    '{' -> { depth++; pos++ }
-                    '}' -> { depth--; pos++ }
-                    else -> pos++
+            val map = LinkedHashMap<String, Any?>()
+            while (pos < src.length) {
+                skipWhitespace()
+                if (pos < src.length && src[pos] == '}') {
+                    pos++
+                    break
+                }
+                val key = parseValue()?.toString() ?: break
+                skipWhitespace()
+                if (pos < src.length && src[pos] == ':') {
+                    pos++
+                }
+                val value = parseValue()
+                map[key] = value
+                skipWhitespace()
+                if (pos < src.length && src[pos] == ',') {
+                    pos++
                 }
             }
-            return null
+            return map
         }
 
         private fun parseString(): String {

@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
@@ -71,6 +72,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,6 +120,10 @@ fun QineKeyboardPanel(
     onDeleteClipboard: (Int) -> Unit,
     onOpenStudio: (() -> Unit)? = null,
     onNavigateToSettingsTab: (() -> Unit)? = null,
+    onVoiceClick: (() -> Unit)? = null,
+    onVoiceSelectLanguage: ((VoiceRecognitionLang) -> Unit)? = null,
+    onVoiceToggleListening: (() -> Unit)? = null,
+    onVoiceClose: (() -> Unit)? = null,
     applyNavigationBarPadding: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -244,11 +250,20 @@ fun QineKeyboardPanel(
                     keyText = keyText,
                     showFeatureHub = showFeatureHubStrip,
                     showTranslateBar = runtimeState.isTranslateBarOpen,
+                    showVoiceBar = runtimeState.isVoiceBarOpen || runtimeState.isVoiceListening,
+                    ctrlMode = runtimeState.ctrlMode,
                     onToggleGridHub = {
                         triggerFeedback()
                         forceToolbarVisible = false
                         showLanguagePickerStrip = false
                         showFeatureHubStrip = !showFeatureHubStrip
+                    },
+                    onToggleCtrl = {
+                        triggerFeedback()
+                        forceToolbarVisible = false
+                        showFeatureHubStrip = false
+                        showLanguagePickerStrip = false
+                        controller.onToggleCtrlMode()
                     },
                     onClipboardClick = {
                         triggerFeedback()
@@ -256,6 +271,13 @@ fun QineKeyboardPanel(
                         showFeatureHubStrip = false
                         showLanguagePickerStrip = false
                         controller.onSelectDrawerTab(KeyboardDrawerTab.CLIPBOARD)
+                    },
+                    onVoiceClick = {
+                        triggerFeedback()
+                        forceToolbarVisible = false
+                        showFeatureHubStrip = false
+                        showLanguagePickerStrip = false
+                        onVoiceClick?.invoke()
                     },
                     onTranslateClick = {
                         triggerFeedback()
@@ -283,6 +305,63 @@ fun QineKeyboardPanel(
                             KeyboardDrawerTab.FONT_STYLES
                         }
                         controller.onSelectDrawerTab(nextTab)
+                    }
+                )
+            }
+
+            // Inline PC Ctrl + A..Z Quick Bar & Status Notice
+            AnimatedVisibility(
+                visible = runtimeState.ctrlMode != CtrlMode.OFF || !runtimeState.ctrlStatusNotice.isNullOrBlank()
+            ) {
+                CtrlQuickStrip(
+                    ctrlMode = runtimeState.ctrlMode,
+                    statusNotice = runtimeState.ctrlStatusNotice,
+                    keyBg = keyBg,
+                    specialKeyBg = specialKeyBg,
+                    accent = accent,
+                    keyText = keyText,
+                    subtleText = subtleText,
+                    fontFamily = fontFamily,
+                    onToggleLock = {
+                        triggerFeedback()
+                        controller.onToggleCtrlMode(longPressLock = true)
+                    },
+                    onExecuteShortcut = { letter ->
+                        triggerFeedback()
+                        controller.onExecuteCtrlShortcut(letter, settings)
+                    },
+                    onOpenFullGrid = {
+                        triggerFeedback()
+                        controller.onSelectDrawerTab(KeyboardDrawerTab.CTRL_SHORTCUTS)
+                    },
+                    onDismiss = {
+                        triggerFeedback()
+                        controller.onDisableCtrlMode()
+                    }
+                )
+            }
+
+            // Inline Voice-to-Text Bar (above keys)
+            AnimatedVisibility(visible = runtimeState.isVoiceBarOpen) {
+                VoiceInputBar(
+                    runtimeState = runtimeState,
+                    keyBg = keyBg,
+                    specialKeyBg = specialKeyBg,
+                    accent = accent,
+                    keyText = keyText,
+                    subtleText = subtleText,
+                    fontFamily = fontFamily,
+                    onSelectVoiceLang = { lang ->
+                        triggerFeedback()
+                        onVoiceSelectLanguage?.invoke(lang)
+                    },
+                    onToggleListening = {
+                        triggerFeedback()
+                        onVoiceToggleListening?.invoke()
+                    },
+                    onClose = {
+                        triggerFeedback()
+                        onVoiceClose?.invoke()
                     }
                 )
             }
@@ -444,6 +523,31 @@ fun QineKeyboardPanel(
                         onClick = {
                             triggerFeedback()
                             showInlineResizer = !showInlineResizer
+                        }
+                    )
+                    HubChip(
+                        label = "Ctrl (A–Z) ⌨️",
+                        active = runtimeState.ctrlMode != CtrlMode.OFF ||
+                            runtimeState.drawerTab == KeyboardDrawerTab.CTRL_SHORTCUTS,
+                        accent = accent,
+                        keyBg = keyBg,
+                        keyText = keyText,
+                        onClick = {
+                            triggerFeedback()
+                            showFeatureHubStrip = false
+                            controller.onSelectDrawerTab(KeyboardDrawerTab.CTRL_SHORTCUTS)
+                        }
+                    )
+                    HubChip(
+                        label = "ድምጽ → ጽሑፍ 🎙️",
+                        active = runtimeState.isVoiceBarOpen,
+                        accent = accent,
+                        keyBg = keyBg,
+                        keyText = keyText,
+                        onClick = {
+                            triggerFeedback()
+                            showFeatureHubStrip = false
+                            onVoiceClick?.invoke()
                         }
                     )
                     HubChip(
@@ -626,6 +730,26 @@ fun QineKeyboardPanel(
                             onClose = { controller.onSelectDrawerTab(KeyboardDrawerTab.NONE) }
                         )
 
+                        KeyboardDrawerTab.CTRL_SHORTCUTS -> CtrlShortcutsDrawer(
+                            ctrlMode = runtimeState.ctrlMode,
+                            statusNotice = runtimeState.ctrlStatusNotice,
+                            keyBg = keyBg,
+                            specialKeyBg = specialKeyBg,
+                            accent = accent,
+                            keyText = keyText,
+                            subtleText = subtleText,
+                            fontFamily = fontFamily,
+                            onExecuteShortcut = { letter ->
+                                triggerFeedback()
+                                controller.onExecuteCtrlShortcut(letter, settings)
+                            },
+                            onActivateCtrlKeys = {
+                                triggerFeedback()
+                                controller.onToggleCtrlMode(longPressLock = true)
+                            },
+                            onClose = { controller.onSelectDrawerTab(KeyboardDrawerTab.NONE) }
+                        )
+
                         KeyboardDrawerTab.NONE -> Unit
                     }
                 }
@@ -755,6 +879,7 @@ fun QineKeyboardPanel(
                             QwertyLayout(
                                 settings = settings,
                                 shiftMode = runtimeState.shiftMode,
+                                ctrlMode = runtimeState.ctrlMode,
                                 keyHeight = keyHeight,
                                 cornerRadius = cornerRadius,
                                 keyBg = keyBg,
@@ -850,8 +975,12 @@ private fun ClassicFiveIconToolbar(
     keyText: Color,
     showFeatureHub: Boolean,
     showTranslateBar: Boolean,
+    showVoiceBar: Boolean,
+    ctrlMode: CtrlMode,
     onToggleGridHub: () -> Unit,
+    onToggleCtrl: () -> Unit,
     onClipboardClick: () -> Unit,
+    onVoiceClick: () -> Unit,
     onTranslateClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onQuickStyleCircleClick: () -> Unit
@@ -860,34 +989,76 @@ private fun ClassicFiveIconToolbar(
         modifier = Modifier
             .fillMaxWidth()
             .height(44.dp)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         IconButton(
             onClick = onToggleGridHub,
             modifier = Modifier
-                .size(40.dp)
+                .size(36.dp)
                 .testTag("toolbar_grid_hub")
         ) {
             Icon(
                 imageVector = Icons.Filled.GridView,
                 contentDescription = "ተጨማሪ መሣሪያዎች",
                 tint = if (showFeatureHub) accent else subtleText,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(20.dp)
             )
+        }
+
+        // Computer-style Ctrl modifier pill (Ctrl + A..Z)
+        val ctrlActive = ctrlMode != CtrlMode.OFF
+        Surface(
+            color = if (ctrlActive) accent else keyBg.copy(alpha = 0.85f),
+            shape = RoundedCornerShape(10.dp),
+            shadowElevation = if (ctrlActive) 2.dp else 0.5.dp,
+            border = BorderStroke(
+                width = 0.75.dp,
+                color = if (ctrlActive) accent else subtleText.copy(alpha = 0.3f)
+            ),
+            modifier = Modifier
+                .height(30.dp)
+                .clickable(onClick = onToggleCtrl)
+                .testTag("toolbar_ctrl_toggle")
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 9.dp)
+            ) {
+                Text(
+                    text = if (ctrlMode == CtrlMode.LOCKED) "CTRL🔒" else "Ctrl",
+                    color = if (ctrlActive) Color.White else keyText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
         }
 
         IconButton(
             onClick = onClipboardClick,
             modifier = Modifier
-                .size(40.dp)
+                .size(36.dp)
                 .testTag("toolbar_clipboard")
         ) {
             Icon(
                 imageVector = Icons.Filled.ContentPaste,
                 contentDescription = "ክሊፕቦርድ",
                 tint = if (runtimeState.drawerTab == KeyboardDrawerTab.CLIPBOARD) accent else subtleText,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+
+        IconButton(
+            onClick = onVoiceClick,
+            modifier = Modifier
+                .size(36.dp)
+                .testTag("toolbar_voice_mic")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Mic,
+                contentDescription = "ድምጽ ወደ ጽሑፍ",
+                tint = if (showVoiceBar) Color(0xFFE53935) else subtleText,
                 modifier = Modifier.size(21.dp)
             )
         }
@@ -895,28 +1066,28 @@ private fun ClassicFiveIconToolbar(
         IconButton(
             onClick = onTranslateClick,
             modifier = Modifier
-                .size(40.dp)
+                .size(38.dp)
                 .testTag("toolbar_translate")
         ) {
             Icon(
                 imageVector = Icons.Filled.Translate,
                 contentDescription = "Google Translate",
                 tint = if (showTranslateBar) accent else subtleText,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
 
         IconButton(
             onClick = onSettingsClick,
             modifier = Modifier
-                .size(40.dp)
+                .size(38.dp)
                 .testTag("toolbar_settings")
         ) {
             Icon(
                 imageVector = Icons.Filled.Settings,
                 contentDescription = "ቅንብሮች",
                 tint = subtleText,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
 
@@ -1002,7 +1173,7 @@ private fun ActiveInputTopStrip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(44.dp)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1104,6 +1275,7 @@ private fun HubChip(
 private fun QwertyLayout(
     settings: KeyboardSettings,
     shiftMode: ShiftMode,
+    ctrlMode: CtrlMode,
     keyHeight: Dp,
     cornerRadius: Dp,
     keyBg: Color,
@@ -1131,6 +1303,7 @@ private fun QwertyLayout(
     )
     val row2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
     val row3 = listOf("z", "x", "c", "v", "b", "n", "m")
+    val isCtrlActive = ctrlMode != CtrlMode.OFF
 
     if (settings.showNumberRow) {
         NumberRow(
@@ -1149,11 +1322,12 @@ private fun QwertyLayout(
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         row1.forEach { (key, digit) ->
-            val label = formatKeyCap(key, shiftMode, settings)
-            val cornerHint = if (settings.activeLanguage == KeyboardLanguage.AMHARIC_PHONETIC) {
-                "${AmharicTransliterator.transliterate(key)} $digit"
-            } else {
-                digit
+            val label = if (isCtrlActive) key.uppercase() else formatKeyCap(key, shiftMode, settings)
+            val cornerHint = when {
+                isCtrlActive -> "^${key.uppercase()}"
+                settings.activeLanguage == KeyboardLanguage.AMHARIC_PHONETIC ->
+                    "${AmharicTransliterator.transliterate(key)} $digit"
+                else -> digit
             }
             CharacterKey(
                 label = label,
@@ -1162,9 +1336,9 @@ private fun QwertyLayout(
                 cornerRadius = cornerRadius,
                 keyBg = keyBg,
                 keyText = keyText,
-                hintColor = subtleText,
+                hintColor = if (isCtrlActive) accent else subtleText,
                 accent = accent,
-                showBorder = settings.showKeyBorders,
+                showBorder = settings.showKeyBorders || isCtrlActive,
                 fontFamily = fontFamily,
                 modifier = Modifier.weight(1f),
                 onTap = { onCharTap(key) },
@@ -1181,10 +1355,13 @@ private fun QwertyLayout(
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         row2.forEach { key ->
-            val label = formatKeyCap(key, shiftMode, settings)
-            val cornerHint = if (settings.activeLanguage == KeyboardLanguage.AMHARIC_PHONETIC) {
-                AmharicTransliterator.transliterate(key)
-            } else null
+            val label = if (isCtrlActive) key.uppercase() else formatKeyCap(key, shiftMode, settings)
+            val cornerHint = when {
+                isCtrlActive -> "^${key.uppercase()}"
+                settings.activeLanguage == KeyboardLanguage.AMHARIC_PHONETIC ->
+                    AmharicTransliterator.transliterate(key)
+                else -> null
+            }
             CharacterKey(
                 label = label,
                 topRightHint = cornerHint,
@@ -1192,9 +1369,9 @@ private fun QwertyLayout(
                 cornerRadius = cornerRadius,
                 keyBg = keyBg,
                 keyText = keyText,
-                hintColor = subtleText,
+                hintColor = if (isCtrlActive) accent else subtleText,
                 accent = accent,
-                showBorder = settings.showKeyBorders,
+                showBorder = settings.showKeyBorders || isCtrlActive,
                 fontFamily = fontFamily,
                 modifier = Modifier.weight(1f),
                 onTap = { onCharTap(key) }
@@ -1227,10 +1404,13 @@ private fun QwertyLayout(
         }
 
         row3.forEach { key ->
-            val label = formatKeyCap(key, shiftMode, settings)
-            val cornerHint = if (settings.activeLanguage == KeyboardLanguage.AMHARIC_PHONETIC) {
-                AmharicTransliterator.transliterate(key)
-            } else null
+            val label = if (isCtrlActive) key.uppercase() else formatKeyCap(key, shiftMode, settings)
+            val cornerHint = when {
+                isCtrlActive -> "^${key.uppercase()}"
+                settings.activeLanguage == KeyboardLanguage.AMHARIC_PHONETIC ->
+                    AmharicTransliterator.transliterate(key)
+                else -> null
+            }
             CharacterKey(
                 label = label,
                 topRightHint = cornerHint,
@@ -1238,9 +1418,9 @@ private fun QwertyLayout(
                 cornerRadius = cornerRadius,
                 keyBg = keyBg,
                 keyText = keyText,
-                hintColor = subtleText,
+                hintColor = if (isCtrlActive) accent else subtleText,
                 accent = accent,
-                showBorder = settings.showKeyBorders,
+                showBorder = settings.showKeyBorders || isCtrlActive,
                 fontFamily = fontFamily,
                 modifier = Modifier.weight(1f),
                 onTap = { onCharTap(key) }
@@ -1929,6 +2109,7 @@ private fun BackspaceRepeatKey(
     onBackspace: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val currentOnBackspace by rememberUpdatedState(onBackspace)
     val border = if (showBorder) BorderStroke(0.75.dp, borderColor) else null
     Surface(
         color = bgColor,
@@ -1940,11 +2121,11 @@ private fun BackspaceRepeatKey(
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
-                        onBackspace()
+                        currentOnBackspace()
                         val job = scope.launch {
                             delay(380L)
                             while (true) {
-                                onBackspace()
+                                currentOnBackspace()
                                 delay(65L)
                             }
                         }
@@ -1981,6 +2162,7 @@ private fun SpacebarKey(
     onCursorSwipe: (Int) -> Unit
 ) {
     var accumulatedDrag by remember { mutableFloatStateOf(0f) }
+    val currentOnCursorSwipe by rememberUpdatedState(onCursorSwipe)
     val border = if (showBorder) BorderStroke(0.75.dp, accent.copy(alpha = 0.2f)) else null
     Surface(
         color = keyBg,
@@ -1999,7 +2181,7 @@ private fun SpacebarKey(
                         val threshold = 24f
                         if (abs(accumulatedDrag) >= threshold) {
                             val steps = (accumulatedDrag / threshold).toInt()
-                            onCursorSwipe(steps)
+                            currentOnCursorSwipe(steps)
                             accumulatedDrag -= steps * threshold
                         }
                     }

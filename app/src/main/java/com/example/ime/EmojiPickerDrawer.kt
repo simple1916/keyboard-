@@ -86,18 +86,18 @@ fun EmojiPickerDrawer(
     var selectedCategory by remember { mutableStateOf(EmojiCategory.RECENT) }
     var bottomTab by remember { mutableStateOf(EmojiBottomTab.EMOJI) }
 
-    val categoryIcons: List<Pair<EmojiCategory, ImageVector>> = remember {
+    val categoryChips: List<Triple<EmojiCategory, String, ImageVector>> = remember {
         listOf(
-            EmojiCategory.RECENT to Icons.Filled.Schedule,
-            EmojiCategory.SMILEYS to Icons.Filled.EmojiEmotions,
-            EmojiCategory.PEOPLE to Icons.Filled.EmojiPeople,
-            EmojiCategory.CELEBRATION to Icons.Filled.EmojiEvents,
-            EmojiCategory.FOOD to Icons.Filled.LocalCafe,
-            EmojiCategory.TRAVEL to Icons.Filled.DirectionsCar,
-            EmojiCategory.ANIMALS to Icons.Filled.EmojiNature,
-            EmojiCategory.OBJECTS to Icons.Filled.EmojiObjects,
-            EmojiCategory.FLAGS to Icons.Filled.Flag,
-            EmojiCategory.COMBOS to Icons.Filled.AutoAwesome
+            Triple(EmojiCategory.RECENT, "ቅርብ", Icons.Filled.Schedule),
+            Triple(EmojiCategory.FLAGS, "ባንዲራ 🇪🇹", Icons.Filled.Flag),
+            Triple(EmojiCategory.SMILEYS, "ስሜት", Icons.Filled.EmojiEmotions),
+            Triple(EmojiCategory.PEOPLE, "ሰዎች", Icons.Filled.EmojiPeople),
+            Triple(EmojiCategory.CELEBRATION, "በዓል", Icons.Filled.EmojiEvents),
+            Triple(EmojiCategory.FOOD, "ምግብ", Icons.Filled.LocalCafe),
+            Triple(EmojiCategory.TRAVEL, "ጉዞ", Icons.Filled.DirectionsCar),
+            Triple(EmojiCategory.ANIMALS, "እንስሳት", Icons.Filled.EmojiNature),
+            Triple(EmojiCategory.OBJECTS, "ምልክት", Icons.Filled.EmojiObjects),
+            Triple(EmojiCategory.COMBOS, "ጥምረት", Icons.Filled.AutoAwesome)
         )
     }
 
@@ -106,11 +106,11 @@ fun EmojiPickerDrawer(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top Bar: [←] [🔍 Search] [Category Icon Strip]
+        // Top Row 1: [←] [🔍 Search Emojis & Countries] [🇪🇹 ባንዲራ]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -119,7 +119,7 @@ fun EmojiPickerDrawer(
                 shape = CircleShape,
                 shadowElevation = 1.dp,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(34.dp)
                     .clickable(onClick = onClose)
                     .testTag("emoji_back_button")
             ) {
@@ -128,19 +128,19 @@ fun EmojiPickerDrawer(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "ተመለስ",
                         tint = keyText,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            // Search Pill
+            // Search Pill (now roomy for searching countries or emojis!)
             Surface(
                 color = keyBg,
                 shape = CircleShape,
                 shadowElevation = 1.dp,
                 modifier = Modifier
-                    .width(126.dp)
-                    .height(36.dp)
+                    .weight(1f)
+                    .height(34.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -154,11 +154,15 @@ fun EmojiPickerDrawer(
                         tint = subtleText,
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "ፈልግ (${EmojiCatalog.totalCount}+)",
+                                text = if (selectedCategory == EmojiCategory.FLAGS) {
+                                    "ሀገር ፈልግ (ethiopia, ኢትዮጵያ...)"
+                                } else {
+                                    "ፈልግ (${EmojiCatalog.totalCount}+ ኢሞጂ እና ባንዲራ)"
+                                },
                                 color = subtleText,
                                 fontSize = 11.sp,
                                 fontFamily = fontFamily,
@@ -193,38 +197,85 @@ fun EmojiPickerDrawer(
                 }
             }
 
-            // Category Icon Tabs
-            Row(
+            // Direct World Flags Quick-Jump Chip
+            val flagsActive = bottomTab == EmojiBottomTab.EMOJI && selectedCategory == EmojiCategory.FLAGS && searchQuery.isBlank()
+            Surface(
+                color = if (flagsActive) accent else keyBg,
+                shape = CircleShape,
+                shadowElevation = 1.dp,
                 modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .height(34.dp)
+                    .clickable {
+                        bottomTab = EmojiBottomTab.EMOJI
+                        selectedCategory = EmojiCategory.FLAGS
+                        searchQuery = ""
+                    }
+                    .testTag("emoji_quick_flags_button")
             ) {
-                categoryIcons.forEach { (cat, icon) ->
-                    val isSelected = bottomTab == EmojiBottomTab.EMOJI && selectedCategory == cat
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(if (isSelected) accent.copy(alpha = 0.22f) else Color.Transparent)
-                            .clickable {
-                                bottomTab = if (cat == EmojiCategory.COMBOS) {
-                                    EmojiBottomTab.COMBOS
-                                } else {
-                                    EmojiBottomTab.EMOJI
-                                }
-                                selectedCategory = cat
-                                searchQuery = ""
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                ) {
+                    Text(text = "🌍", fontSize = 15.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "ባንዲራ",
+                        color = if (flagsActive) Color.White else keyText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = fontFamily
+                    )
+                }
+            }
+        }
+
+        // Top Row 2: Scrollable Category Strip with Flags upfront
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            categoryChips.forEach { (cat, label, icon) ->
+                val isSelected = searchQuery.isBlank() &&
+                    ((cat == EmojiCategory.COMBOS && bottomTab == EmojiBottomTab.COMBOS) ||
+                        (cat != EmojiCategory.COMBOS && bottomTab == EmojiBottomTab.EMOJI && selectedCategory == cat))
+                Surface(
+                    color = if (isSelected) accent.copy(alpha = 0.22f) else keyBg.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clickable {
+                            bottomTab = if (cat == EmojiCategory.COMBOS) {
+                                EmojiBottomTab.COMBOS
+                            } else {
+                                EmojiBottomTab.EMOJI
                             }
-                            .testTag("emoji_cat_${cat.id}")
+                            selectedCategory = cat
+                            searchQuery = ""
+                        }
+                        .testTag("emoji_cat_${cat.id}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp)
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = cat.amharicTitle,
                             tint = if (isSelected) accent else subtleText,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = label,
+                            color = if (isSelected) accent else keyText,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontFamily = fontFamily,
+                            maxLines = 1
                         )
                     }
                 }

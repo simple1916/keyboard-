@@ -32,22 +32,43 @@ import com.example.ui.theme.QineKeyboardTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_REQUEST_MIC_PERMISSION = "extra_request_mic_permission"
+    }
+
+    private var studioViewModel: StudioViewModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val requestMicOnLaunch = intent?.getBooleanExtra(EXTRA_REQUEST_MIC_PERMISSION, false) == true
         setContent {
             val viewModel: StudioViewModel = viewModel()
+            studioViewModel = viewModel
             val settings by viewModel.settings.collectAsStateWithLifecycle()
 
             QineKeyboardTheme(darkTheme = settings.themePreset.isDark) {
-                QineStudioApp(viewModel = viewModel)
+                QineStudioApp(
+                    viewModel = viewModel,
+                    requestMicOnLaunch = requestMicOnLaunch
+                )
             }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            studioViewModel?.refreshImeStatus()
         }
     }
 }
 
 @Composable
-fun QineStudioApp(viewModel: StudioViewModel) {
+fun QineStudioApp(
+    viewModel: StudioViewModel,
+    requestMicOnLaunch: Boolean = false
+) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playgroundState by viewModel.playground.collectAsStateWithLifecycle()
     val runtimeState by viewModel.keyboardRuntimeState.collectAsStateWithLifecycle()
@@ -108,7 +129,13 @@ fun QineStudioApp(viewModel: StudioViewModel) {
                     onClearPlayground = viewModel::clearPlayground,
                     onTogglePinClipboard = viewModel::toggleClipboardPin,
                     onDeleteClipboard = viewModel::deleteClipboardEntry,
-                    onOpenSettings = { showSettings = true }
+                    onOpenSettings = { showSettings = true },
+                    requestMicOnLaunch = requestMicOnLaunch,
+                    onShowMessage = { msg ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(msg)
+                        }
+                    }
                 )
 
                 SnackbarHost(

@@ -17,4 +17,5 @@ interface KeyboardInputTarget {
     fun selectAll()
     fun getPrimaryClipText(): String?
     fun setPrimaryClipText(text: String)
+    fun sendCtrlShortcut(letter: Char): Boolean
 }

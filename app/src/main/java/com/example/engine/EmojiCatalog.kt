@@ -222,44 +222,133 @@ object EmojiCatalog {
     }
 
     private fun buildFlags(seen: MutableSet<String>): List<EmojiEntry> {
-        val list = ArrayList<EmojiEntry>(720)
-        val priorityFlags = listOf(
-            "🇪🇹" to "ethiopia ኢትዮጵያ",
-            "🇪🇷" to "eritrea ኤርትራ",
-            "🇰🇪" to "kenya ኬንያ",
-            "🇩🇯" to "djibouti ጅቡቲ",
-            "🇸🇴" to "somalia ሶማሊያ",
-            "🇸🇩" to "sudan ሱዳን",
-            "🇺🇸" to "usa america",
-            "🇬🇧" to "uk britain",
-            "🇨🇦" to "canada",
-            "🇩🇪" to "germany",
-            "🇫🇷" to "france",
-            "🇮🇹" to "italy",
-            "🇸🇦" to "saudi",
-            "🇦🇪" to "uae dubai",
-            "🇿🇦" to "south africa",
-            "🇳🇬" to "nigeria",
-            "🇪🇬" to "egypt",
-            "🇯🇵" to "japan",
-            "🇨🇳" to "china",
-            "🇮🇳" to "india",
-            "🇧🇷" to "brazil",
-            "🇦🇺" to "australia"
+        val list = ArrayList<EmojiEntry>(300)
+
+        fun codeToFlag(countryCode: String): String {
+            val a = countryCode[0] - 'A'
+            val b = countryCode[1] - 'A'
+            return "${cp(0x1F1E6 + a)}${cp(0x1F1E6 + b)}"
+        }
+
+        val amharicCountryKeywords = mapOf(
+            "ET" to "ethiopia ኢትዮጵያ",
+            "ER" to "eritrea ኤርትራ",
+            "KE" to "kenya ኬንያ",
+            "DJ" to "djibouti ጅቡቲ",
+            "SO" to "somalia ሶማሊያ",
+            "SD" to "sudan ሱዳን",
+            "SS" to "south sudan ደቡብ ሱዳን",
+            "UG" to "uganda ኡጋንዳ",
+            "TZ" to "tanzania ታንዛኒያ",
+            "RW" to "rwanda ሩዋንዳ",
+            "EG" to "egypt ግብጽ",
+            "ZA" to "south africa ደቡብ አፍሪካ",
+            "NG" to "nigeria ናይጄሪያ",
+            "GH" to "ghana ጋና",
+            "MA" to "morocco ሞሮኮ",
+            "US" to "usa united states america አሜሪካ",
+            "GB" to "uk united kingdom britain england እንግሊዝ",
+            "CA" to "canada ካናዳ",
+            "DE" to "germany ጀርመን",
+            "FR" to "france ፈረንሳይ",
+            "IT" to "italy ጣሊያን",
+            "ES" to "spain ስፔን",
+            "PT" to "portugal ፖርቱጋል",
+            "NL" to "netherlands holland ሆላንድ",
+            "BE" to "belgium ቤልጂየም",
+            "CH" to "switzerland ስዊዘርላንድ",
+            "SE" to "sweden ስዊድን",
+            "NO" to "norway ኖርዌይ",
+            "DK" to "denmark ዴንማርክ",
+            "SA" to "saudi arabia ሳውዲ",
+            "AE" to "uae dubai emirates ዱባይ ኢሚሬትስ",
+            "QA" to "qatar ኳታር",
+            "KW" to "kuwait ኩዌት",
+            "IL" to "israel እስራኤል",
+            "PS" to "palestine ፍልስጤም",
+            "TR" to "turkey turkiye ቱርክ",
+            "RU" to "russia ሩሲያ",
+            "UA" to "ukraine ዩክሬን",
+            "CN" to "china ቻይና",
+            "JP" to "japan ጃፓን",
+            "KR" to "south korea ኮሪያ",
+            "IN" to "india ህንድ",
+            "PK" to "pakistan ፓኪስታን",
+            "BR" to "brazil ብራዚል",
+            "AR" to "argentina አርጀንቲና",
+            "MX" to "mexico ሜክሲኮ",
+            "AU" to "australia አውስትራሊያ",
+            "NZ" to "new zealand ኒውዚላንድ",
+            "EU" to "european union europe አውሮፓ",
+            "UN" to "united nations un ተመድ",
+            "XK" to "kosovo ኮሶቮ"
         )
-        priorityFlags.forEach { (flag, kw) ->
-            list.addUnique(seen, flag, EmojiCategory.FLAGS, "flag $kw ባንዲራ")
+
+        val priorityCodes = listOf(
+            "ET", "ER", "KE", "DJ", "SO", "SD", "SS", "UG", "TZ", "RW",
+            "EG", "ZA", "NG", "GH", "MA", "US", "GB", "CA", "DE", "FR",
+            "IT", "ES", "SE", "NO", "SA", "AE", "QA", "TR", "IL", "CN",
+            "JP", "KR", "IN", "BR", "AR", "AU", "RU", "UA"
+        )
+
+        priorityCodes.forEach { code ->
+            val displayName = runCatching {
+                java.util.Locale("", code).getDisplayCountry(java.util.Locale.ENGLISH)
+            }.getOrDefault(code)
+            val extra = amharicCountryKeywords[code].orEmpty()
+            list.addUnique(
+                seen,
+                codeToFlag(code),
+                EmojiCategory.FLAGS,
+                "flag country world $code ${displayName.lowercase()} $extra ባንዲራ ሀገር"
+            )
         }
-        listOf("🏁", "🚩", "🎌", "🏴", "🏳️", "🏳️‍🌈").forEach { f ->
-            list.addUnique(seen, f, EmojiCategory.FLAGS, "flag ባንዲራ")
-        }
-        for (a in 0..25) {
-            for (b in 0..25) {
-                val code = "${('A' + a)}${('A' + b)}"
-                val flag = "${cp(0x1F1E6 + a)}${cp(0x1F1E6 + b)}"
-                list.addUnique(seen, flag, EmojiCategory.FLAGS, "flag country $code ባንዲራ")
+
+        val allIsoCodes = (java.util.Locale.getISOCountries().toList() +
+            listOf("EU", "UN", "XK", "TW", "HK", "MO", "PS", "AQ", "EH"))
+            .map { it.uppercase(java.util.Locale.US) }
+            .filter { it.length == 2 && it[0] in 'A'..'Z' && it[1] in 'A'..'Z' }
+            .distinct()
+            .sortedBy { code ->
+                runCatching {
+                    java.util.Locale("", code).getDisplayCountry(java.util.Locale.ENGLISH)
+                }.getOrDefault(code)
             }
+
+        allIsoCodes.forEach { code ->
+            val displayName = when (code) {
+                "EU" -> "European Union"
+                "UN" -> "United Nations"
+                "XK" -> "Kosovo"
+                else -> runCatching {
+                    java.util.Locale("", code).getDisplayCountry(java.util.Locale.ENGLISH)
+                }.getOrDefault(code)
+            }
+            val extra = amharicCountryKeywords[code].orEmpty()
+            list.addUnique(
+                seen,
+                codeToFlag(code),
+                EmojiCategory.FLAGS,
+                "flag country world $code ${displayName.lowercase()} $extra ባንዲራ ሀገር"
+            )
         }
+
+        val subdivisionAndSpecialFlags = listOf(
+            "🏴󠁧󠁢󠁥󠁮󠁧󠁿" to "england uk britain",
+            "🏴󠁧󠁢󠁳󠁣󠁴󠁿" to "scotland uk britain",
+            "🏴󠁧󠁢󠁷󠁬󠁳󠁿" to "wales uk britain",
+            "🏁" to "checkered finish racing",
+            "🚩" to "triangular red flag",
+            "🎌" to "crossed flags",
+            "🏴" to "black flag",
+            "🏳️" to "white flag",
+            "🏳️‍🌈" to "rainbow pride flag",
+            "🏴‍☠️" to "pirate flag"
+        )
+        subdivisionAndSpecialFlags.forEach { (flag, kw) ->
+            list.addUnique(seen, flag, EmojiCategory.FLAGS, "flag world $kw ባንዲራ")
+        }
+
         return list
     }
 

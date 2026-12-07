@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.engine.AmharicTransliterator
 import com.example.engine.ContentSafetyFilter
+import com.example.engine.UnicodeStyleEngine
 import com.example.model.KeyboardLanguage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,7 +26,7 @@ class QineRepository(private val database: QineDatabase) {
         if (seeded) return
         seedMutex.withLock {
             if (seeded) return
-            if (dictionaryDao.getWordCount() == 0) {
+            if (dictionaryDao.getWordCount() < DictionarySeedData.EXPECTED_MIN_SEED_WORDS) {
                 dictionaryDao.insertAll(DictionarySeedData.buildSeedWords())
             }
             if (quickPhraseDao.count() == 0) {
@@ -42,7 +43,7 @@ class QineRepository(private val database: QineDatabase) {
     suspend fun getSuggestions(
         language: KeyboardLanguage,
         rawInput: String,
-        limit: Int = 6
+        limit: Int = 14
     ): List<String> {
         ensureSeeded()
         val query = rawInput.trim()
@@ -61,19 +62,50 @@ class QineRepository(private val database: QineDatabase) {
             if (primaryGeez.isNotBlank() && !ContentSafetyFilter.isBlocked(primaryGeez)) {
                 results.add(primaryGeez)
             }
-            val byLatin = dictionaryDao.findSuggestions("am", query.lowercase(), limit * 2)
-            byLatin
-                .filterNot { ContentSafetyFilter.isBlocked(it.word) || ContentSafetyFilter.isBlocked(it.searchKey) }
-                .forEach { results.add(it.word) }
+            val lower = query.lowercase()
+            val latinVariants = buildSet {
+                add(lower)
+                if (lower.contains('x')) add(lower.replace('x', 't'))
+                if (lower.startsWith("i")) add("e" + lower.drop(1))
+                if (lower.startsWith("e")) add("i" + lower.drop(1))
+                if (lower.contains("ie")) add(lower.replace("ie", "e"))
+                if (lower.contains("ee")) add(lower.replace("ee", "e"))
+            }
+
+            for (variant in latinVariants) {
+                dictionaryDao.findSuggestions("am", variant, limit * 2)
+                    .filterNot { ContentSafetyFilter.isBlocked(it.word) || ContentSafetyFilter.isBlocked(it.searchKey) }
+                    .forEach { results.add(it.word) }
+            }
 
             if (primaryGeez.isNotBlank()) {
-                val byGeez = dictionaryDao.findSuggestions("am", primaryGeez, limit * 2)
-                byGeez
+                dictionaryDao.findSuggestions("am", primaryGeez, limit * 2)
+                    .filterNot { ContentSafetyFilter.isBlocked(it.word) || ContentSafetyFilter.isBlocked(it.searchKey) }
+                    .forEach { results.add(it.word) }
+
+                // If trailing Ethiopic char is 6th order (sadis), also match all 7 vowel orders of that family
+                val lastChar = primaryGeez.last()
+                val offset = lastChar.code - 0x1200
+                if (offset >= 0 && offset % 8 == 5 && lastChar.code in 0x1200..0x1357) {
+                    val stem = primaryGeez.dropLast(1)
+                    val baseCode = lastChar.code - 5
+                    for (ord in 0..6) {
+                        val candidatePrefix = stem + (baseCode + ord).toChar()
+                        dictionaryDao.findSuggestions("am", candidatePrefix, 6)
+                            .filterNot { ContentSafetyFilter.isBlocked(it.word) || ContentSafetyFilter.isBlocked(it.searchKey) }
+                            .forEach { results.add(it.word) }
+                    }
+                }
+            }
+
+            if (results.size < limit && lower.length >= 2) {
+                dictionaryDao.findBroadSuggestions("am", lower, limit)
                     .filterNot { ContentSafetyFilter.isBlocked(it.word) || ContentSafetyFilter.isBlocked(it.searchKey) }
                     .forEach { results.add(it.word) }
             }
         } else {
-            val matches = dictionaryDao.findSuggestions(dbLang, query.lowercase(), limit * 2)
+            val lower = query.lowercase()
+            val matches = dictionaryDao.findSuggestions(dbLang, lower, limit * 2)
             val preserveUpper = query.firstOrNull()?.isUpperCase() == true &&
                 language != KeyboardLanguage.AMHARIC_FIDEL
             matches
@@ -86,13 +118,44 @@ class QineRepository(private val database: QineDatabase) {
                     }
                     results.add(word)
                 }
+
+            if (language == KeyboardLanguage.AMHARIC_FIDEL && query.isNotEmpty()) {
+                val lastChar = query.last()
+                val offset = lastChar.code - 0x1200
+                if (offset >= 0 && offset % 8 == 0 && lastChar.code in 0x1200..0x1357) {
+                    val stem = query.dropLast(1)
+                    for (ord in 1..6) {
+                        val variant = stem + (lastChar.code + ord).toChar()
+                        dictionaryDao.findSuggestions("am", variant, 6)
+                            .filterNot { ContentSafetyFilter.isBlocked(it.word) || ContentSafetyFilter.isBlocked(it.searchKey) }
+                            .forEach { results.add(it.word) }
+                    }
+                }
+            }
+
+            if (results.size < limit && lower.length >= 2) {
+                dictionaryDao.findBroadSuggestions(dbLang, lower, limit)
+                    .filterNot { ContentSafetyFilter.isBlocked(it.word) || ContentSafetyFilter.isBlocked(it.searchKey) }
+                    .forEach { entity ->
+                        val word = if (preserveUpper && entity.word.firstOrNull()?.isLowerCase() == true) {
+                            entity.word.replaceFirstChar { it.uppercaseChar() }
+                        } else {
+                            entity.word
+                        }
+                        results.add(word)
+                    }
+            }
         }
 
         return results.filterNot { ContentSafetyFilter.isBlocked(it) }.take(limit)
     }
 
+    suspend fun getLatestClipboardText(): String? {
+        return clipboardDao.getLatest()?.content?.takeIf { it.isNotBlank() }
+    }
+
     fun learnWordAsync(language: KeyboardLanguage, word: String, latinHint: String = "") {
-        val clean = word.trim()
+        val clean = UnicodeStyleEngine.normalizeToPlain(word).trim()
         if (clean.length < 2) return
         if (ContentSafetyFilter.isBlocked(clean) || ContentSafetyFilter.isBlocked(latinHint)) {
             return

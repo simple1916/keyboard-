@@ -2,8 +2,28 @@ package com.example.engine
 
 import com.example.model.TextDecorationStyle
 import com.example.model.UnicodeFontStyle
+import java.text.Normalizer
 
 object UnicodeStyleEngine {
+
+    private val combiningMarksRegex = Regex("\\p{Mn}+")
+
+    /**
+     * Converts styled mathematical/fullwidth/circled Unicode characters back to plain text
+     * while preserving Ethiopic, Latin, digits, and punctuation.
+     */
+    fun normalizeToPlain(input: String): String {
+        if (input.isEmpty()) return ""
+        val withoutBrackets = input
+            .removePrefix("✨ ").removeSuffix(" ✨")
+            .removePrefix("★ ").removeSuffix(" ★")
+            .removePrefix("❦ ").removeSuffix(" ❦")
+            .removePrefix("『").removeSuffix("』")
+            .removePrefix("【").removeSuffix("】")
+            .removePrefix("꧁").removeSuffix("꧂")
+        val normalized = Normalizer.normalize(withoutBrackets, Normalizer.Form.NFKC)
+        return combiningMarksRegex.replace(normalized, "")
+    }
 
     private val smallCapsMap = mapOf(
         'a' to 'ᴀ', 'b' to 'ʙ', 'c' to 'ᴄ', 'd' to 'ᴅ', 'e' to 'ᴇ',

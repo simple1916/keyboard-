@@ -43,9 +43,11 @@ class SettingsRepository(private val context: Context) {
         val BG_DIM = floatPreferencesKey("bg_dim_alpha")
         val ONE_HANDED = stringPreferencesKey("one_handed_mode")
         val RECENT_EMOJIS = stringPreferencesKey("recent_emojis")
+        val SILENT_DEFAULT_V2 = booleanPreferencesKey("silent_default_applied_v2")
     }
 
     val settingsFlow: Flow<KeyboardSettings> = context.qineDataStore.data.map { prefs ->
+        val silentV2Applied = prefs[Keys.SILENT_DEFAULT_V2] ?: false
         KeyboardSettings(
             activeLanguage = prefs[Keys.LANGUAGE]?.let { code ->
                 KeyboardLanguage.entries.firstOrNull { it.code == code }
@@ -58,8 +60,8 @@ class SettingsRepository(private val context: Context) {
             keyboardHeightPercent = (prefs[Keys.HEIGHT_PERCENT] ?: 100).coerceIn(75, 135),
             showNumberRow = prefs[Keys.NUMBER_ROW] ?: false,
             showKeyBorders = prefs[Keys.KEY_BORDERS] ?: false,
-            hapticFeedback = prefs[Keys.HAPTIC] ?: true,
-            soundFeedback = prefs[Keys.SOUND] ?: false,
+            hapticFeedback = if (silentV2Applied) (prefs[Keys.HAPTIC] ?: false) else false,
+            soundFeedback = if (silentV2Applied) (prefs[Keys.SOUND] ?: false) else false,
             autoCapitalize = prefs[Keys.AUTO_CAPS] ?: true,
             doubleSpacePeriod = prefs[Keys.DOUBLE_SPACE_PERIOD] ?: true,
             useDefaultWallpaper = prefs[Keys.USE_DEFAULT_WALLPAPER] ?: true,
@@ -136,11 +138,17 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun updateHapticFeedback(enabled: Boolean) {
-        context.qineDataStore.edit { it[Keys.HAPTIC] = enabled }
+        context.qineDataStore.edit {
+            it[Keys.SILENT_DEFAULT_V2] = true
+            it[Keys.HAPTIC] = enabled
+        }
     }
 
     suspend fun updateSoundFeedback(enabled: Boolean) {
-        context.qineDataStore.edit { it[Keys.SOUND] = enabled }
+        context.qineDataStore.edit {
+            it[Keys.SILENT_DEFAULT_V2] = true
+            it[Keys.SOUND] = enabled
+        }
     }
 
     suspend fun updateAutoCapitalize(enabled: Boolean) {

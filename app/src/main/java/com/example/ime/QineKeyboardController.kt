@@ -4,6 +4,7 @@ import com.example.data.QineRepository
 import com.example.data.SettingsRepository
 import com.example.engine.AmharicTransliterator
 import com.example.engine.ContentSafetyFilter
+import com.example.engine.CtrlShortcutEngine
 import com.example.engine.GoogleTranslateClient
 import com.example.engine.TranslateLang
 import com.example.engine.UnicodeStyleEngine
@@ -28,13 +29,20 @@ enum class KeyboardDrawerTab {
     DECORATIONS,
     EMOJI,
     CLIPBOARD,
-    QUICK_PHRASES
+    QUICK_PHRASES,
+    CTRL_SHORTCUTS
 }
 
 enum class ShiftMode {
     OFF,
     ONCE,
     CAPS_LOCK
+}
+
+enum class CtrlMode {
+    OFF,
+    ONCE,
+    LOCKED
 }
 
 enum class KeyboardLayer {
@@ -49,7 +57,7 @@ data class KeyboardRuntimeState(
     val suggestions: List<String> = emptyList(),
     val activeFidelBase: Char? = null,
     val fidelOrders: List<String> = emptyList(),
-    val shiftMode: ShiftMode = ShiftMode.ONCE,
+    val shiftMode: ShiftMode = ShiftMode.OFF,
     val layer: KeyboardLayer = KeyboardLayer.LETTERS,
     val drawerTab: KeyboardDrawerTab = KeyboardDrawerTab.NONE,
     // Google Translate inline bar state
@@ -61,7 +69,17 @@ data class KeyboardRuntimeState(
     val isTranslating: Boolean = false,
     val translateError: String? = null,
     // Clipboard status feedback banner inside drawer
-    val clipboardStatusNotice: String? = null
+    val clipboardStatusNotice: String? = null,
+    // Voice-to-text inline bar state
+    val isVoiceBarOpen: Boolean = false,
+    val voiceLang: VoiceRecognitionLang = VoiceRecognitionLang.AMHARIC,
+    val isVoiceListening: Boolean = false,
+    val voicePartialText: String = "",
+    val voiceError: String? = null,
+    val voiceRmsLevel: Float = 0f,
+    // Computer Ctrl + A..Z shortcut state
+    val ctrlMode: CtrlMode = CtrlMode.OFF,
+    val ctrlStatusNotice: String? = null
 ) {
     val fullTranslateInput: String
         get() = translateSourceCommitted + composingDisplay
@@ -78,15 +96,17 @@ class QineKeyboardController(
 
     private var suggestionJob: Job? = null
     private var translateJob: Job? = null
+    private var ctrlNoticeJob: Job? = null
     private var lastSpaceTapTimeMs: Long = 0L
 
     fun attachInputTarget(target: KeyboardInputTarget) {
         inputTarget = target
     }
 
-    fun resetComposingState(autoCapitalize: Boolean) {
+    fun resetComposingState(autoCapitalize: Boolean, language: KeyboardLanguage = KeyboardLanguage.AMHARIC_PHONETIC) {
         suggestionJob?.cancel()
-        val shouldCap = autoCapitalize && shouldCapitalizeNext()
+        val isLatinLang = language == KeyboardLanguage.ENGLISH || language == KeyboardLanguage.AFAN_OROMO
+        val shouldCap = autoCapitalize && isLatinLang && shouldCapitalizeNext()
         _state.update {
             it.copy(
                 composingRaw = "",
@@ -94,7 +114,8 @@ class QineKeyboardController(
                 suggestions = emptyList(),
                 activeFidelBase = null,
                 fidelOrders = emptyList(),
-                shiftMode = if (shouldCap) ShiftMode.ONCE else ShiftMode.OFF
+                shiftMode = if (shouldCap) ShiftMode.ONCE else ShiftMode.OFF,
+                ctrlMode = if (it.ctrlMode == CtrlMode.ONCE) CtrlMode.OFF else it.ctrlMode
             )
         }
     }
@@ -147,6 +168,15 @@ class QineKeyboardController(
     fun onKeyCharacter(charStr: String, settings: KeyboardSettings) {
         val lang = settings.activeLanguage
         val currentState = _state.value
+
+        if (currentState.ctrlMode != CtrlMode.OFF &&
+            currentState.layer == KeyboardLayer.LETTERS &&
+            charStr.length == 1 &&
+            CtrlShortcutEngine.isSupportedLetter(charStr[0])
+        ) {
+            onExecuteCtrlShortcut(charStr[0], settings)
+            return
+        }
 
         if (currentState.layer != KeyboardLayer.LETTERS) {
             commitStyledOrPlain(charStr, settings)
@@ -241,7 +271,7 @@ class QineKeyboardController(
         if (!ContentSafetyFilter.isBlocked(suggestion) && !ContentSafetyFilter.isBlocked(rawHint)) {
             repository.learnWordAsync(settings.activeLanguage, suggestion, rawHint)
         }
-        val nextCap = settings.autoCapitalize && shouldCapitalizeNext()
+        val nextCap = settings.autoCapitalize && shouldCapitalizeNext(settings.activeLanguage)
         _state.update {
             it.copy(
                 composingRaw = "",
@@ -279,7 +309,7 @@ class QineKeyboardController(
                     suggestions = emptyList(),
                     activeFidelBase = null,
                     fidelOrders = emptyList(),
-                    shiftMode = if (settings.autoCapitalize && shouldCapitalizeNext()) ShiftMode.ONCE else ShiftMode.OFF
+                    shiftMode = if (settings.autoCapitalize && shouldCapitalizeNext(settings.activeLanguage)) ShiftMode.ONCE else ShiftMode.OFF
                 )
             }
             lastSpaceTapTimeMs = now
@@ -302,7 +332,7 @@ class QineKeyboardController(
                 lastSpaceTapTimeMs = 0L
                 _state.update {
                     it.copy(
-                        shiftMode = if (settings.autoCapitalize) ShiftMode.ONCE else ShiftMode.OFF
+                        shiftMode = if (settings.autoCapitalize && isLatinAutoCapsLanguage(settings.activeLanguage)) ShiftMode.ONCE else ShiftMode.OFF
                     )
                 }
                 return
@@ -366,7 +396,7 @@ class QineKeyboardController(
             }
         } else {
             deleteActiveSurrounding(1)
-            val shouldCap = settings.autoCapitalize && shouldCapitalizeNext()
+            val shouldCap = settings.autoCapitalize && shouldCapitalizeNext(settings.activeLanguage)
             _state.update {
                 it.copy(shiftMode = if (shouldCap) ShiftMode.ONCE else it.shiftMode)
             }
@@ -381,7 +411,7 @@ class QineKeyboardController(
         commitPendingComposing(settings)
         inputTarget.sendEnterOrAction()
         _state.update {
-            it.copy(shiftMode = if (settings.autoCapitalize) ShiftMode.ONCE else ShiftMode.OFF)
+            it.copy(shiftMode = if (settings.autoCapitalize && isLatinAutoCapsLanguage(settings.activeLanguage)) ShiftMode.ONCE else ShiftMode.OFF)
         }
     }
 
@@ -390,7 +420,7 @@ class QineKeyboardController(
         commitActiveText(symbol)
         if (symbol in listOf(".", "!", "?", "።")) {
             _state.update {
-                it.copy(shiftMode = if (settings.autoCapitalize) ShiftMode.ONCE else ShiftMode.OFF)
+                it.copy(shiftMode = if (settings.autoCapitalize && isLatinAutoCapsLanguage(settings.activeLanguage)) ShiftMode.ONCE else ShiftMode.OFF)
             }
         }
     }
@@ -448,6 +478,71 @@ class QineKeyboardController(
         }
     }
 
+    // --- Computer Ctrl + A..Z Shortcuts ---
+
+    fun onToggleCtrlMode(longPressLock: Boolean = false) {
+        _state.update { current ->
+            val next = when {
+                longPressLock -> if (current.ctrlMode == CtrlMode.LOCKED) CtrlMode.OFF else CtrlMode.LOCKED
+                current.ctrlMode == CtrlMode.OFF -> CtrlMode.ONCE
+                current.ctrlMode == CtrlMode.ONCE -> CtrlMode.LOCKED
+                else -> CtrlMode.OFF
+            }
+            val notice = when (next) {
+                CtrlMode.ONCE -> "Ctrl ነቅቷል — A–Z ይጫኑ"
+                CtrlMode.LOCKED -> "Ctrl ቆልፏል (Lock) — ብዙ shortcut ይጫኑ"
+                CtrlMode.OFF -> null
+            }
+            current.copy(
+                ctrlMode = next,
+                ctrlStatusNotice = notice,
+                layer = if (next != CtrlMode.OFF) KeyboardLayer.LETTERS else current.layer,
+                drawerTab = KeyboardDrawerTab.NONE
+            )
+        }
+    }
+
+    fun onDisableCtrlMode() {
+        ctrlNoticeJob?.cancel()
+        _state.update { it.copy(ctrlMode = CtrlMode.OFF, ctrlStatusNotice = null) }
+    }
+
+    fun onExecuteCtrlShortcut(
+        letter: Char,
+        settings: KeyboardSettings
+    ) {
+        val upper = letter.uppercaseChar()
+        val spec = CtrlShortcutEngine.describe(upper) ?: return
+        commitPendingComposing(settings)
+
+        val ok = if (upper == 'V' && _state.value.isTranslateBarOpen) {
+            onPasteIntoTranslate()
+            true
+        } else {
+            inputTarget.sendCtrlShortcut(upper)
+        }
+
+        val status = if (ok) {
+            "${spec.badge} • ${spec.amharicTitle} ✓"
+        } else {
+            "${spec.badge} • ${spec.amharicTitle}"
+        }
+
+        _state.update { current ->
+            val nextMode = if (current.ctrlMode == CtrlMode.ONCE) CtrlMode.OFF else current.ctrlMode
+            current.copy(
+                ctrlMode = nextMode,
+                ctrlStatusNotice = status
+            )
+        }
+
+        ctrlNoticeJob?.cancel()
+        ctrlNoticeJob = scope.launch {
+            delay(2200L)
+            _state.update { it.copy(ctrlStatusNotice = null) }
+        }
+    }
+
     // --- Google Translate Controls ---
 
     fun onToggleTranslateBar(settings: KeyboardSettings) {
@@ -474,6 +569,7 @@ class QineKeyboardController(
             _state.update {
                 it.copy(
                     isTranslateBarOpen = true,
+                    isVoiceBarOpen = false,
                     drawerTab = KeyboardDrawerTab.NONE,
                     translateTargetLang = defaultTarget,
                     translateError = null
@@ -507,17 +603,24 @@ class QineKeyboardController(
     }
 
     fun onPasteIntoTranslate() {
-        val clip = inputTarget.getPrimaryClipText()?.trim().orEmpty()
-        if (clip.isNotEmpty()) {
-            _state.update {
-                it.copy(
-                    translateSourceCommitted = clip,
-                    composingRaw = "",
-                    composingDisplay = "",
-                    translateError = null
-                )
+        scope.launch {
+            val sysClip = inputTarget.getPrimaryClipText()?.trim().orEmpty()
+            val clip = sysClip.ifBlank { repository.getLatestClipboardText().orEmpty() }.trim()
+            if (clip.isNotEmpty()) {
+                _state.update {
+                    it.copy(
+                        translateSourceCommitted = clip,
+                        composingRaw = "",
+                        composingDisplay = "",
+                        translateError = null
+                    )
+                }
+                triggerGoogleTranslateNow()
+            } else {
+                _state.update {
+                    it.copy(translateError = "ክሊፕቦርዱ ባዶ ነው")
+                }
             }
-            triggerGoogleTranslateNow()
         }
     }
 
@@ -538,7 +641,7 @@ class QineKeyboardController(
     fun triggerGoogleTranslateNow() {
         translateJob?.cancel()
         val s = _state.value
-        val text = s.fullTranslateInput.trim()
+        val text = UnicodeStyleEngine.normalizeToPlain(s.fullTranslateInput).trim()
         if (text.isEmpty()) {
             _state.update { it.copy(translateResultText = "", isTranslating = false, translateError = null) }
             return
@@ -558,11 +661,12 @@ class QineKeyboardController(
                         translateError = null
                     )
                 }
-            }.onFailure {
+            }.onFailure { err ->
+                val detail = err.message?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                 _state.update {
                     it.copy(
                         isTranslating = false,
-                        translateError = "ትርጉም አልተሳካም (ኢንተርኔት ያረጋግጡ)"
+                        translateError = "ትርጉም አልተሳካም$detail — ኢንተርኔት ያረጋግጡ"
                     )
                 }
             }
@@ -571,14 +675,75 @@ class QineKeyboardController(
 
     private fun scheduleGoogleTranslate() {
         translateJob?.cancel()
-        val text = _state.value.fullTranslateInput.trim()
+        val text = UnicodeStyleEngine.normalizeToPlain(_state.value.fullTranslateInput).trim()
         if (text.isEmpty()) {
             _state.update { it.copy(translateResultText = "", isTranslating = false, translateError = null) }
             return
         }
         translateJob = scope.launch {
-            delay(420L)
+            delay(380L)
             triggerGoogleTranslateNow()
+        }
+    }
+
+    // --- Voice-to-Text Controls ---
+
+    fun openVoiceBar(defaultLanguage: KeyboardLanguage) {
+        _state.update {
+            it.copy(
+                isVoiceBarOpen = true,
+                isTranslateBarOpen = false,
+                drawerTab = KeyboardDrawerTab.NONE,
+                voiceLang = VoiceRecognitionLang.fromKeyboardLanguage(defaultLanguage),
+                voiceError = null
+            )
+        }
+    }
+
+    fun closeVoiceBar() {
+        _state.update {
+            it.copy(
+                isVoiceBarOpen = false,
+                isVoiceListening = false,
+                voicePartialText = "",
+                voiceError = null,
+                voiceRmsLevel = 0f
+            )
+        }
+    }
+
+    fun setVoiceLanguage(lang: VoiceRecognitionLang) {
+        _state.update { it.copy(voiceLang = lang, voiceError = null) }
+    }
+
+    fun updateVoiceStatus(isListening: Boolean, partialText: String, error: String?, rmsLevel: Float) {
+        _state.update {
+            it.copy(
+                isVoiceListening = isListening,
+                voicePartialText = partialText,
+                voiceError = error,
+                voiceRmsLevel = rmsLevel
+            )
+        }
+    }
+
+    fun commitVoiceTranscript(transcript: String, settings: KeyboardSettings) {
+        val clean = transcript.trim()
+        if (clean.isEmpty() || ContentSafetyFilter.isBlocked(clean)) return
+        commitPendingComposing(settings)
+        val styled = UnicodeStyleEngine.styleText(
+            clean,
+            settings.activeFontStyle,
+            settings.activeDecoration
+        )
+        commitActiveText("$styled ")
+        _state.update {
+            it.copy(
+                isVoiceListening = false,
+                voicePartialText = "",
+                voiceError = null,
+                voiceRmsLevel = 0f
+            )
         }
     }
 
@@ -683,11 +848,13 @@ class QineKeyboardController(
         scope.launch {
             settingsRepository.updateLanguage(nextLang)
         }
+        val shouldCap = currentSettings.autoCapitalize && shouldCapitalizeNext(nextLang)
         _state.update {
             it.copy(
                 layer = KeyboardLayer.LETTERS,
                 activeFidelBase = null,
-                fidelOrders = emptyList()
+                fidelOrders = emptyList(),
+                shiftMode = if (shouldCap) ShiftMode.ONCE else ShiftMode.OFF
             )
         }
     }
@@ -697,11 +864,13 @@ class QineKeyboardController(
         scope.launch {
             settingsRepository.updateLanguage(language)
         }
+        val shouldCap = currentSettings.autoCapitalize && shouldCapitalizeNext(language)
         _state.update {
             it.copy(
                 layer = KeyboardLayer.LETTERS,
                 activeFidelBase = null,
-                fidelOrders = emptyList()
+                fidelOrders = emptyList(),
+                shiftMode = if (shouldCap) ShiftMode.ONCE else ShiftMode.OFF
             )
         }
     }
@@ -794,7 +963,12 @@ class QineKeyboardController(
         return if (shiftMode != ShiftMode.OFF) charStr.uppercase() else charStr.lowercase()
     }
 
-    private fun shouldCapitalizeNext(): Boolean {
+    private fun isLatinAutoCapsLanguage(language: KeyboardLanguage): Boolean {
+        return language == KeyboardLanguage.ENGLISH || language == KeyboardLanguage.AFAN_OROMO
+    }
+
+    private fun shouldCapitalizeNext(language: KeyboardLanguage = KeyboardLanguage.ENGLISH): Boolean {
+        if (!isLatinAutoCapsLanguage(language)) return false
         if (_state.value.isTranslateBarOpen) return false
         val before = inputTarget.getTextBeforeCursor(4)
         if (before.isEmpty()) return true
@@ -810,7 +984,7 @@ class QineKeyboardController(
             return
         }
         suggestionJob = scope.launch {
-            val suggestions = repository.getSuggestions(language, query, limit = 6)
+            val suggestions = repository.getSuggestions(language, query, limit = 14)
             _state.update { it.copy(suggestions = suggestions) }
         }
     }

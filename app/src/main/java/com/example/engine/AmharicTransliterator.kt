@@ -43,7 +43,7 @@ object AmharicTransliterator {
         "x" to 0x1320,  // ጠ (popular Ethio-Latin convention e.g. xiyake -> ጥያቄ)
         "X" to 0x1320,  // ጠ
         "P" to 0x1330,  // ጰ
-        "S" to 0x1338,  // ጸ
+        "S" to 0x1230,  // ሰ
         "f" to 0x1348,  // ፈ
         "p" to 0x1350   // ፐ
     )

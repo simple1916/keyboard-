@@ -7,6 +7,7 @@ import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import androidx.compose.foundation.background
@@ -39,6 +40,7 @@ import com.example.data.QineRepository
 import com.example.data.SettingsRepository
 import com.example.engine.ContentSafetyFilter
 import com.example.model.KeyboardSettings
+import com.example.ui.theme.QineKeyboardTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,6 +72,7 @@ class QineInputMethodService :
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var settingsState: StateFlow<KeyboardSettings>
     private lateinit var controller: QineKeyboardController
+    private lateinit var voiceSpeechManager: VoiceSpeechManager
     private var clipboardManager: ClipboardManager? = null
 
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -77,11 +80,13 @@ class QineInputMethodService :
     }
 
     private fun syncCurrentSystemClip() {
-        val text = clipboardManager?.primaryClip
-            ?.takeIf { it.itemCount > 0 }
-            ?.getItemAt(0)
-            ?.coerceToText(this)
-            ?.toString()
+        val text = runCatching {
+            clipboardManager?.primaryClip
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.coerceToText(this)
+                ?.toString()
+        }.getOrNull()
         if (!text.isNullOrBlank() && !ContentSafetyFilter.isBlocked(text)) {
             serviceScope.launch(Dispatchers.IO) {
                 repository.saveClipboardEntry(text)
@@ -180,23 +185,127 @@ class QineInputMethodService :
         }
 
         override fun getPrimaryClipText(): String? {
-            return clipboardManager?.primaryClip
-                ?.takeIf { it.itemCount > 0 }
-                ?.getItemAt(0)
-                ?.coerceToText(this@QineInputMethodService)
-                ?.toString()
+            return runCatching {
+                clipboardManager?.primaryClip
+                    ?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)
+                    ?.coerceToText(this@QineInputMethodService)
+                    ?.toString()
+            }.getOrNull()
         }
 
         override fun setPrimaryClipText(text: String) {
             if (text.isBlank()) return
-            clipboardManager?.setPrimaryClip(ClipData.newPlainText("Taklish keyboard", text))
+            runCatching {
+                clipboardManager?.setPrimaryClip(ClipData.newPlainText("Taklish keyboard", text))
+            }
+        }
+
+        override fun sendCtrlShortcut(letter: Char): Boolean {
+            val ic = currentInputConnection ?: return false
+            val upper = letter.uppercaseChar()
+            if (upper !in 'A'..'Z') return false
+            ic.finishComposingText()
+
+            return when (upper) {
+                'A' -> {
+                    ic.performContextMenuAction(android.R.id.selectAll) ||
+                        dispatchCtrlKeyChord(ic, KeyEvent.KEYCODE_A)
+                }
+                'C' -> {
+                    val copied = copySelectionOrAll()
+                    if (!copied.isNullOrEmpty()) {
+                        setPrimaryClipText(copied)
+                        if (!ContentSafetyFilter.isBlocked(copied)) {
+                            serviceScope.launch(Dispatchers.IO) {
+                                repository.saveClipboardEntry(copied)
+                            }
+                        }
+                        true
+                    } else {
+                        ic.performContextMenuAction(android.R.id.copy) ||
+                            dispatchCtrlKeyChord(ic, KeyEvent.KEYCODE_C)
+                    }
+                }
+                'X' -> {
+                    val cut = cutSelectionOrAll()
+                    if (!cut.isNullOrEmpty()) {
+                        setPrimaryClipText(cut)
+                        if (!ContentSafetyFilter.isBlocked(cut)) {
+                            serviceScope.launch(Dispatchers.IO) {
+                                repository.saveClipboardEntry(cut)
+                            }
+                        }
+                        true
+                    } else {
+                        ic.performContextMenuAction(android.R.id.cut) ||
+                            dispatchCtrlKeyChord(ic, KeyEvent.KEYCODE_X)
+                    }
+                }
+                'V' -> {
+                    if (ic.performContextMenuAction(android.R.id.paste)) {
+                        true
+                    } else {
+                        val clip = getPrimaryClipText()
+                        if (!clip.isNullOrEmpty()) {
+                            ic.commitText(clip, 1)
+                            true
+                        } else {
+                            dispatchCtrlKeyChord(ic, KeyEvent.KEYCODE_V)
+                        }
+                    }
+                }
+                'Z' -> {
+                    ic.performContextMenuAction(android.R.id.undo) ||
+                        dispatchCtrlKeyChord(ic, KeyEvent.KEYCODE_Z)
+                }
+                'Y' -> {
+                    ic.performContextMenuAction(android.R.id.redo) ||
+                        dispatchCtrlKeyChord(ic, KeyEvent.KEYCODE_Y)
+                }
+                else -> {
+                    val keyCode = KeyEvent.KEYCODE_A + (upper - 'A')
+                    dispatchCtrlKeyChord(ic, keyCode)
+                }
+            }
+        }
+
+        private fun dispatchCtrlKeyChord(
+            ic: android.view.inputmethod.InputConnection,
+            keyCode: Int
+        ): Boolean {
+            val now = android.os.SystemClock.uptimeMillis()
+            val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+            val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+            val deviceId = android.view.KeyCharacterMap.VIRTUAL_KEYBOARD
+            ic.sendKeyEvent(
+                KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT, 0, meta, deviceId, 0, flags)
+            )
+            val sentDown = ic.sendKeyEvent(
+                KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta, deviceId, 0, flags)
+            )
+            ic.sendKeyEvent(
+                KeyEvent(now + 4, now + 4, KeyEvent.ACTION_UP, keyCode, 0, meta, deviceId, 0, flags)
+            )
+            ic.sendKeyEvent(
+                KeyEvent(now + 4, now + 4, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT, 0, 0, deviceId, 0, flags)
+            )
+            return sentDown
+        }
+    }
+
+    private fun moveLifecycleTo(target: Lifecycle.State) {
+        if (lifecycleRegistry.currentState != target &&
+            lifecycleRegistry.currentState != Lifecycle.State.DESTROYED
+        ) {
+            lifecycleRegistry.currentState = target
         }
     }
 
     override fun onCreate() {
         super.onCreate()
         savedStateRegistryController.performRestore(null)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        moveLifecycleTo(Lifecycle.State.CREATED)
 
         val db = QineDatabase.getInstance(applicationContext)
         repository = QineRepository(db)
@@ -211,6 +320,15 @@ class QineInputMethodService :
             repository = repository,
             settingsRepository = settingsRepository,
             inputTarget = imeInputTarget
+        )
+        voiceSpeechManager = VoiceSpeechManager(
+            context = applicationContext,
+            onStateChanged = { listening, partial, err, rms ->
+                controller.updateVoiceStatus(listening, partial, err, rms)
+            },
+            onFinalTranscript = { transcript ->
+                controller.commitVoiceTranscript(transcript, settingsState.value)
+            }
         )
 
         serviceScope.launch(Dispatchers.IO) {
@@ -228,9 +346,19 @@ class QineInputMethodService :
             decor.setViewTreeViewModelStoreOwner(this)
             decor.setViewTreeSavedStateRegistryOwner(this)
         }
+        if (lifecycleRegistry.currentState < Lifecycle.State.STARTED) {
+            moveLifecycleTo(Lifecycle.State.STARTED)
+        }
 
         return ComposeView(this).apply {
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setViewTreeLifecycleOwner(this@QineInputMethodService)
+            setViewTreeViewModelStoreOwner(this@QineInputMethodService)
+            setViewTreeSavedStateRegistryOwner(this@QineInputMethodService)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
                 val settings by settingsState.collectAsState()
                 val runtime by controller.state.collectAsState()
@@ -238,11 +366,12 @@ class QineInputMethodService :
                 val phrases by repository.observeQuickPhrases().collectAsState(initial = emptyList())
                 val recentEmojis by settingsRepository.recentEmojisFlow.collectAsState(initial = emptyList())
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF0A0D12))
-                ) {
+                QineKeyboardTheme(darkTheme = settings.themePreset.isDark) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF0A0D12))
+                    ) {
                     QineKeyboardPanel(
                         settings = settings,
                         runtimeState = runtime,
@@ -272,35 +401,138 @@ class QineInputMethodService :
                             }
                             startActivity(intent)
                         },
+                        onVoiceClick = {
+                            if (controller.state.value.isVoiceBarOpen) {
+                                voiceSpeechManager.stopListening()
+                                controller.closeVoiceBar()
+                            } else if (!voiceSpeechManager.hasRecordAudioPermission()) {
+                                val intent = Intent(this@QineInputMethodService, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    putExtra(MainActivity.EXTRA_REQUEST_MIC_PERMISSION, true)
+                                }
+                                startActivity(intent)
+                            } else {
+                                controller.openVoiceBar(settings.activeLanguage)
+                                val lang = VoiceRecognitionLang.fromKeyboardLanguage(settings.activeLanguage)
+                                voiceSpeechManager.startListening(lang)
+                            }
+                        },
+                        onVoiceSelectLanguage = { lang ->
+                            controller.setVoiceLanguage(lang)
+                            if (voiceSpeechManager.hasRecordAudioPermission()) {
+                                voiceSpeechManager.startListening(lang)
+                            }
+                        },
+                        onVoiceToggleListening = {
+                            if (controller.state.value.isVoiceListening) {
+                                voiceSpeechManager.stopListening()
+                            } else if (!voiceSpeechManager.hasRecordAudioPermission()) {
+                                val intent = Intent(this@QineInputMethodService, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    putExtra(MainActivity.EXTRA_REQUEST_MIC_PERMISSION, true)
+                                }
+                                startActivity(intent)
+                            } else {
+                                voiceSpeechManager.startListening(controller.state.value.voiceLang)
+                            }
+                        },
+                        onVoiceClose = {
+                            voiceSpeechManager.stopListening()
+                            controller.closeVoiceBar()
+                        },
                         applyNavigationBarPadding = false
                     )
-                    Spacer(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .windowInsetsBottomHeight(WindowInsets.navigationBars)
-                    )
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                        )
+                    }
                 }
             }
         }
     }
 
+    override fun onEvaluateInputViewShown(): Boolean {
+        super.onEvaluateInputViewShown()
+        return true
+    }
+
+    override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean {
+        super.onShowInputRequested(flags, configChange)
+        return true
+    }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    override fun onComputeInsets(outInsets: Insets) {
+        super.onComputeInsets(outInsets)
+        if (!isFullscreenMode) {
+            outInsets.contentTopInsets = outInsets.visibleTopInsets
+        }
+    }
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        window?.window?.decorView?.let { decor ->
+            decor.setViewTreeLifecycleOwner(this)
+            decor.setViewTreeViewModelStoreOwner(this)
+            decor.setViewTreeSavedStateRegistryOwner(this)
+        }
+        if (::controller.isInitialized && ::settingsState.isInitialized) {
+            controller.resetComposingState(
+                autoCapitalize = settingsState.value.autoCapitalize,
+                language = settingsState.value.activeLanguage
+            )
+        }
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        moveLifecycleTo(Lifecycle.State.RESUMED)
+    }
+
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        moveLifecycleTo(Lifecycle.State.STARTED)
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        controller.resetComposingState(settingsState.value.autoCapitalize)
+        window?.window?.decorView?.let { decor ->
+            decor.setViewTreeLifecycleOwner(this)
+            decor.setViewTreeViewModelStoreOwner(this)
+            decor.setViewTreeSavedStateRegistryOwner(this)
+        }
+        moveLifecycleTo(Lifecycle.State.RESUMED)
+        controller.resetComposingState(
+            autoCapitalize = settingsState.value.autoCapitalize,
+            language = settingsState.value.activeLanguage
+        )
         syncCurrentSystemClip()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        if (::voiceSpeechManager.isInitialized) {
+            voiceSpeechManager.stopListening()
+        }
+        moveLifecycleTo(Lifecycle.State.STARTED)
+    }
+
+    override fun onFinishInput() {
+        super.onFinishInput()
+        if (::controller.isInitialized) {
+            controller.resetComposingState(false)
+        }
     }
 
     override fun onDestroy() {
+        if (::voiceSpeechManager.isInitialized) {
+            voiceSpeechManager.destroy()
+        }
         clipboardManager?.removePrimaryClipChangedListener(clipboardListener)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        moveLifecycleTo(Lifecycle.State.DESTROYED)
         store.clear()
         serviceScope.cancel()
         super.onDestroy()
