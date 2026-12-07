@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">ቅኔ ኪቦርድ</string>
+    <string name="ime_service_label">ቅኔ ኪቦርድ (አማርኛ • Oromoo • EN)</string>
+    <string name="subtype_amharic_phonetic">አማርኛ (ላቲን → ግዕዝ)</string>
+    <string name="subtype_amharic_fidel">አማርኛ (ቀጥተኛ ግዕዝ)</string>
+    <string name="subtype_oromo">Afaan Oromoo</string>
+    <string name="subtype_english">English</string>
+</resources>
