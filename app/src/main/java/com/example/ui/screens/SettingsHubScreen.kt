@@ -82,7 +82,7 @@ fun SettingsHubScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("የቅኔ ኪቦርድ ቅንብሮች") },
+                title = { Text("የTaklish keyboard ቅንብሮች") },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,

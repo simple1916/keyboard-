@@ -235,7 +235,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun setPrimaryClipText(text: String) {
             if (text.isBlank()) return
-            clipboardManager?.setPrimaryClip(ClipData.newPlainText("ቅኔ ኪቦርድ", text))
+            clipboardManager?.setPrimaryClip(ClipData.newPlainText("Taklish keyboard", text))
         }
     }
 
@@ -301,7 +301,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun copyTextToClipboard(text: String) {
         if (text.isBlank()) return
-        clipboardManager?.setPrimaryClip(ClipData.newPlainText("ቅኔ ኪቦርድ", text))
+        clipboardManager?.setPrimaryClip(ClipData.newPlainText("Taklish keyboard", text))
         if (!ContentSafetyFilter.isBlocked(text)) {
             viewModelScope.launch(Dispatchers.IO) {
                 repository.saveClipboardEntry(text)

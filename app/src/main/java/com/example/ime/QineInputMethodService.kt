@@ -189,7 +189,7 @@ class QineInputMethodService :
 
         override fun setPrimaryClipText(text: String) {
             if (text.isBlank()) return
-            clipboardManager?.setPrimaryClip(ClipData.newPlainText("ቅኔ ኪቦርድ", text))
+            clipboardManager?.setPrimaryClip(ClipData.newPlainText("Taklish keyboard", text))
         }
     }
 

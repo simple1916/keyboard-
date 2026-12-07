@@ -1,5 +1,5 @@
 {
-  "name": "ቅኔ ኪቦርድ",
+  "name": "Taklish keyboard",
   "description": "በአማርኛ (ቀጥተኛ ግዕዝ እና ላቲን-ወደ-ግዕዝ)፣ በአፋን ኦሮሞ እና በእንግሊዝኛ የሚሠራ፣ ብዙ የቅርጸ-ቁምፊ ቅጦች፣ የጽሑፍ ጌጣጌጦች እና የራሱ የቃላት መዝገብ ያለው ዘመናዊ የአንድሮይድ ኪቦርድ።",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

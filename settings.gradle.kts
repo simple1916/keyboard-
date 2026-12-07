@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Qine Keyboard"
+rootProject.name = "Taklish keyboard"
 
 include(":app")
